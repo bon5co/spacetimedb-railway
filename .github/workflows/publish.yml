@@ -1,0 +1,47 @@
+name: publish
+# Rolls ghcr.io/bon5co/spacetimedb-railway:v2 to upstream's newest SpacetimeDB v2.x.y.
+# Upstream publishes no v2 tag, so this job resolves the newest v2.x.y on Docker Hub, builds
+# against it and pushes `:v2` and `:latest`. It runs weekly (Monday 03:00 UTC), on every push to
+# main (the wrapper changed) and by hand, so the rolling tag keeps tracking upstream releases.
+# A new major (v3) is not followed: that needs a human read of its changes, so bump LINE
+# below deliberately.
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  push:
+    branches: [main]
+  workflow_dispatch:
+env:
+  IMAGE: ghcr.io/bon5co/spacetimedb-railway
+  LINE: "2"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve newest upstream v${{ env.LINE }}.x.y
+        id: up
+        run: |
+          set -euo pipefail
+          tags=$(curl -fsS "https://hub.docker.com/v2/repositories/clockworklabs/spacetime/tags?name=v${LINE}.&page_size=100&ordering=last_updated" \
+            | jq -r '.results[].name')
+          newest=$(printf '%s\n' $tags | grep -E "^v${LINE}\.[0-9]+\.[0-9]+$" | sort -V | tail -1)
+          [ -n "$newest" ] || { echo "no v${LINE}.x.y tag on Docker Hub"; exit 1; }
+          echo "tag=$newest" >> "$GITHUB_OUTPUT"
+          echo "newest upstream: $newest"
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: SPACETIMEDB_TAG=${{ steps.up.outputs.tag }}
+          tags: |
+            ${{ env.IMAGE }}:v${{ env.LINE }}
+            ${{ env.IMAGE }}:latest
